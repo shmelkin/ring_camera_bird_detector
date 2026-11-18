@@ -1,0 +1,74 @@
+name: vogelcam
+
+# Läuft im LXC unter /opt/vogelcam. Das NAS ist vom Proxmox-Host per SMB gemountet
+# und als Bind-Mount unter /mnt/nas-frigate in den LXC gereicht.
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+    # Kein Port nach außen – nur intern im Docker-Netz erreichbar.
+    logging: &logging
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+
+  ring-mqtt:
+    image: tsightler/ring-mqtt:latest
+    restart: unless-stopped
+    depends_on: [mosquitto]
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+    ports:
+      - "55123:55123"   # Web-Login für Ring (nur für die Erstanmeldung nötig)
+    volumes:
+      - ./ring-mqtt:/data   # config.json + ring-state.json (Refresh-Token)
+    logging: *logging
+
+  # Sicherheitsnetz: Frigate startet nur, wenn das NAS wirklich gemountet ist.
+  # Sonst würden Aufnahmen unbemerkt auf der kleinen LXC-Disk landen.
+  nas-check:
+    image: busybox:1.36
+    restart: "no"
+    volumes:
+      - /mnt/nas-frigate:/media/frigate:ro
+    command: ["sh", "-c", "test -f /media/frigate/.nas-mounted || { echo 'FEHLER: NAS nicht gemountet'; exit 1; }"]
+
+  frigate:
+    image: ghcr.io/blakeblackshear/frigate:stable
+    # on-failure statt unless-stopped: Docker startet den Container beim Booten
+    # NICHT selbst, sondern der systemd-Dienst vogelcam.service, der vorher das NAS prüft.
+    restart: on-failure
+    depends_on:
+      nas-check:
+        condition: service_completed_successfully
+      ring-mqtt:
+        condition: service_started
+    shm_size: "96mb"
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      - ./frigate:/config                 # Konfiguration + Datenbank (lokal, NICHT aufs SMB)
+      - /mnt/nas-frigate:/media/frigate   # Clips + Snapshots -> NAS
+      - type: tmpfs                       # Segment-Cache im RAM, schont die Disk
+        target: /tmp/cache
+        tmpfs:
+          size: 268435456                 # 256 MB
+    ports:
+      - "8971:8971"   # Web-UI (HTTPS, Login; Admin-Passwort steht beim 1. Start im Log)
+    # Intel-iGPU zum Dekodieren (optional, siehe README):
+    # devices:
+    #   - /dev/dri/renderD128:/dev/dri/renderD128
+    logging: *logging
+
+  notifier:
+    build: ./notifier
+    restart: unless-stopped
+    depends_on: [mosquitto]
+    env_file: .env
+    logging: *logging
+
+volumes:
+  mosquitto-data:

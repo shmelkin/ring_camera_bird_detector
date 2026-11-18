@@ -1,0 +1,22 @@
+# Geheimnisse und Laufzeitdaten – niemals committen
+.env
+stack/.env
+**/ring-state.json
+stack/ring-mqtt/*
+!stack/ring-mqtt/config.json
+
+# Frigate-Laufzeitdaten
+stack/frigate/*
+!stack/frigate/config.yml
+
+# SMB-Zugangsdaten (falls versehentlich kopiert)
+.smbcredentials*
+
+# Editor/OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Archive
+*.zip

@@ -1,0 +1,93 @@
+# Frigate-Konfiguration (für Frigate 0.15 oder neuer)
+# Ziel: so wenig CPU/Speicher wie möglich, nur Vögel, Aufnahmen nur bei Vogel-Ereignissen.
+
+mqtt:
+  enabled: true
+  host: mosquitto
+  port: 1883
+
+# OpenVINO auf der CPU ist für x86 (Intel und AMD) die sparsamste Variante ohne Zusatzhardware.
+# Mit durchgereichter Intel-iGPU: device: GPU
+detectors:
+  ov:
+    type: openvino
+    device: CPU
+
+model:
+  width: 300
+  height: 300
+  input_tensor: nhwc
+  input_pixel_format: bgr
+  path: /openvino-model/ssdlite_mobilenet_v2.xml
+  labelmap_path: /openvino-model/coco_91cl_bkgr.txt
+
+ffmpeg:
+  # Mit durchgereichter Intel-iGPU einkommentieren (spart viel CPU beim Dekodieren):
+  # hwaccel_args: preset-vaapi
+  output_args:
+    record: preset-record-generic   # Video 1:1 kopieren, kein Ton, kein Neu-Kodieren
+
+birdseye:
+  enabled: false
+
+audio:
+  enabled: false
+
+objects:
+  track:
+    - bird
+  filters:
+    bird:
+      min_score: 0.5
+      threshold: 0.7
+
+detect:
+  enabled: true
+  width: 640
+  height: 360
+  fps: 5
+
+# Nur Ausschnitte rund um Vogel-Ereignisse speichern, keine Daueraufnahme.
+record:
+  enabled: true
+  retain:
+    days: 0
+  alerts:
+    pre_capture: 5
+    post_capture: 10
+    retain:
+      days: 30
+      mode: active_objects
+  detections:
+    pre_capture: 5
+    post_capture: 10
+    retain:
+      days: 30
+      mode: active_objects
+
+snapshots:
+  enabled: true
+  bounding_box: true
+  retain:
+    default: 30
+
+review:
+  alerts:
+    labels:
+      - bird
+
+cameras:
+  ring_indoor:
+    enabled: true
+    ffmpeg:
+      inputs:
+        # RTSP-Stream von ring-mqtt. Die ID ist normalerweise die MAC der Kamera
+        # ohne Doppelpunkte, klein geschrieben. Prüfen: siehe README, Schritt 5.
+        - path: rtsp://ring-mqtt:8554/CAMERA_ID_live
+          roles:
+            - detect
+            - record
+    # Optional: Bereiche ausblenden (z. B. Fernseher, Gardine), die ständig "Bewegung" erzeugen.
+    # motion:
+    #   mask:
+    #     - 0,0,200,0,200,100,0,100
